@@ -29,9 +29,15 @@ bagian tubuh (Stoneshard / Age of Harvest), dan keserakahan harta yang menebalka
 Phaser 4.3.0 (dibundel lokal `phaser.min.js`), sprite pixel prosedural, Y-sort 2.5D,
 touchscreen landscape + keyboard. Game feel: hit flash, partikel, screen shake, dan suara
 sintesis WebAudio (toggle 🔊/📳 di kiri atas). Tes headless: buka `index.html?test=1`
-(15/15 lulus di v2).
+(15/15 lulus di v3).
 
-## Batas jujur v2
+## Visual v3
+Palet lembut sage/krem/slate, sprite membulat bersih tanpa label emoji di atas unit,
+padang gradasi tanpa kotak-kotak, kabut malam tipis tidak menutupi gameplay,
+HUD satu panel ringkas di atas, tombol sentuh besar, dan mode kompak untuk
+layar pendek (HP landscape): panel luka/log disembunyikan, tombol satu baris geser.
+
+## Batas jujur v3
 Satu arena desa, sprite prosedural sederhana, belum ada save. Warga masih menyerang otomatis
 (posisi bisa diperintah manual), suara sintesis sederhana bukan rekaman, upgrade hanya
 berlaku selama satu run (belum ada meta-progression antar-run).
