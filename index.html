@@ -36,12 +36,19 @@
   #wounds b{color:#ffd95e}
   .wbar{display:inline-block;width:64px;height:7px;background:#3a1414;border:1px solid #000;vertical-align:middle;border-radius:3px;overflow:hidden}
   .wbar i{display:block;height:100%;background:#c94f4f}
+  #fxToggles{position:absolute;left:8px;top:8px;z-index:12;display:flex;gap:5px}
+  #fxToggles button{padding:5px 8px;font-size:12px}
+  #upgradeChoices{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+  .upgradeCard{width:150px;min-height:150px;white-space:normal;line-height:1.35}
+  .upgradeCard .uicon{font-size:34px;display:block;margin-bottom:6px}
+  .upgradeCard small{color:#c9b37e;font-weight:normal}
   @media (max-width:760px){.pill{font-size:12px;padding:2px 7px}button{font-size:12px;padding:8px 9px}#wounds{display:none}#log{bottom:150px;font-size:11px}}
 </style>
 </head>
 <body>
 <div id="wrap">
   <div id="game"></div>
+  <div id="fxToggles"><button id="soundBtn" title="Suara">🔊</button><button id="shakeBtn" title="Guncangan layar">📳</button></div>
   <div class="hud" id="topbar"></div>
   <div class="hud" id="wounds"></div>
   <div class="hud" id="log"></div>
@@ -55,6 +62,11 @@
     <p id="spinResult">Memutar takdir…</p>
     <button id="spinClose" disabled>Sambut Warga</button>
   </div></div>
+  <div class="modal" id="upgradeModal"><div class="card" style="max-width:min(620px,94vw)">
+    <h1>🌅 Berkah Fajar</h1>
+    <p>Desa selamat semalam. Pilih satu peningkatan untuk perjalanan berikutnya:</p>
+    <div id="upgradeChoices"></div>
+  </div></div>
   <div class="modal" id="endModal"><div class="card">
     <h1 id="endTitle"></h1><p id="endText"></p>
     <button onclick="location.reload()">🔔 Main Lagi</button>
@@ -64,7 +76,7 @@
     <p>Kamu penjaga desa di tepi rawa berkabut. Siang: jelajahi reruntuhan, kumpulkan kayu, batu, makanan &amp; harta, putar <b>Undian Takdir</b> untuk warga baru, bangun pertahanan.<br>
     Tapi ingat — <b>makin serakah mengambil harta, makin tebal kabut malam itu.</b><br>
     Malam: bertarung <b>turn-based</b> membela Lingkaran Cahaya. Luka di tangan, kaki, kepala &amp; dada berpengaruh keesokan harinya.<br>
-    Bertahan <b>10 malam</b> sampai lonceng berbunyi lagi. Boss datang tiap 3 malam; malam ke-10 adalah Sumber Kabut.</p>
+    Bertahan <b>10 malam</b> sampai lonceng berbunyi lagi. Boss datang tiap 3 malam; malam ke-10 adalah Sumber Kabut.<br>Setiap fajar pilih <b>satu upgrade</b>. Saat malam, ketuk warga lalu ketuk tanah untuk memerintah posisinya.</p>
     <p><small>Gerak: joystick / WASD / ketuk tujuan · Aksi: tombol besar / Spasi</small></p>
     <button id="startBtn" style="font-size:18px;padding:12px 26px">☀️ Mulai Hari Pertama</button>
   </div></div>
@@ -100,6 +112,9 @@ const G={
   circleHp:300, circleMax:300, ap:2, moveBudget:240,
   buildMode:null, started:false, over:false, spinning:false,
   allies:[], enemies:[], buildings:[], nodes:[],
+  mods:{towerDmg:1,allyDmg:1,playerDmg:0,healBonus:0,greedWard:0,moveBonus:0,spinCost:12,wallHp:0},
+  upgrades:[], pendingUpgrade:null, selectedAlly:null,
+  soundOn:true, shakeOn:true,
 };
 let scene=null, player=null, keys=null, joyVec={x:0,y:0}, moveTarget=null;
 let bgGfx, overlayGfx, fogGfx, circleGfx, barGfx, fxGfx;
@@ -114,6 +129,76 @@ function floatText(x,y,txt,color){
   const t=scene.add.text(x,y,txt,{fontSize:'19px',fontFamily:'Georgia',color:color||'#ffd95e',stroke:'#000',strokeThickness:4}).setOrigin(.5).setDepth(9999);
   scene.tweens.add({targets:t,y:y-46,alpha:0,duration:950,onComplete:()=>t.destroy()});
 }
+// ---------- Suara WebAudio & game feel ----------
+let audioCtx=null;
+function ensureAudio(){
+  if(!G.soundOn)return null;
+  try{
+    if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==='suspended')audioCtx.resume();
+    return audioCtx;
+  }catch(e){return null;}
+}
+function tone(freq,dur,type,vol,slideTo,delay){
+  const ctx=ensureAudio();if(!ctx)return;
+  const t0=ctx.currentTime+(delay||0);
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.type=type||'sine';o.frequency.setValueAtTime(freq,t0);
+  if(slideTo)o.frequency.exponentialRampToValueAtTime(Math.max(30,slideTo),t0+dur);
+  g.gain.setValueAtTime(vol||.08,t0);
+  g.gain.exponentialRampToValueAtTime(.0001,t0+dur);
+  o.connect(g).connect(ctx.destination);o.start(t0);o.stop(t0+dur+.02);
+}
+function noiseBurst(dur,vol,freq){
+  const ctx=ensureAudio();if(!ctx)return;
+  const len=Math.max(1,ctx.sampleRate*dur),buf=ctx.createBuffer(1,len,ctx.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);
+  const src=ctx.createBufferSource();src.buffer=buf;
+  const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=freq||900;
+  const g=ctx.createGain();g.gain.value=vol||.12;
+  src.connect(f).connect(g).connect(ctx.destination);src.start();
+}
+function sfx(name){
+  if(!G.soundOn)return;
+  if(name==='hit'){noiseBurst(.09,.14,1400);tone(180,.09,'square',.05,70);}
+  else if(name==='hurt'){tone(140,.16,'sawtooth',.07,65);noiseBurst(.12,.1,700);}
+  else if(name==='shoot'){tone(880,.12,'triangle',.05,320);}
+  else if(name==='death'){tone(320,.35,'triangle',.09,45);noiseBurst(.25,.12,500);}
+  else if(name==='gather'){tone(520,.08,'triangle',.06,760);}
+  else if(name==='gold'){tone(990,.09,'sine',.07);tone(1320,.14,'sine',.06,null,.07);}
+  else if(name==='build'){noiseBurst(.14,.13,450);tone(110,.14,'square',.06,70);}
+  else if(name==='spin'){[660,780,920,1180].forEach((f,i)=>tone(f,.1,'triangle',.06,null,i*.07));}
+  else if(name==='night'){tone(196,.7,'sine',.09,147);tone(98,.9,'triangle',.07,73,.08);}
+  else if(name==='dawn'){[523,659,784].forEach((f,i)=>tone(f,.28,'sine',.07,null,i*.11));}
+  else if(name==='bell'){tone(784,1.1,'sine',.12,780);tone(1175,.8,'sine',.05,1170,.02);}
+  else if(name==='upgrade'){[659,784,988,1319].forEach((f,i)=>tone(f,.2,'triangle',.07,null,i*.08));}
+  else if(name==='command'){tone(740,.07,'triangle',.05,920);}
+}
+function burst(x,y,color,count,speed){
+  if(!scene)return;
+  for(let i=0;i<(count||8);i++){
+    const c=scene.add.circle(x,y,rnd(2,4.5),color,.95).setDepth(9600);
+    const a=rnd(0,Math.PI*2),d=rnd(18,speed||58);
+    scene.tweens.add({targets:c,x:x+Math.cos(a)*d,y:y+Math.sin(a)*d-14,alpha:0,scale:.3,
+      duration:rnd(240,460),ease:'Cubic.easeOut',onComplete:()=>c.destroy()});
+  }
+}
+function hitFlash(sprite,color){
+  if(!sprite||!sprite.active)return;
+  try{
+    sprite.setTint(color||0xffffff);
+    if(Phaser.TintModes)sprite.setTintMode(Phaser.TintModes.FILL);
+  }catch(e){}
+  scene.time.delayedCall(85,()=>{
+    if(sprite.active){sprite.clearTint();}
+  });
+  scene.tweens.add({targets:sprite,scaleX:1.14,scaleY:.88,duration:55,yoyo:true,ease:'Quad.easeOut',
+    onComplete:()=>{if(sprite.active)sprite.setScale(1);}});
+}
+function shake(amount,dur){
+  if(G.shakeOn&&scene)scene.cameras.main.shake(dur||140,amount||.004);
+}
+function effectiveGreed(){return Math.max(0,G.greed-G.mods.greedWard);}
 function makeUnit(type,x,y,isPlayer){
   const base=isPlayer?{name:'Penjaga (Kamu)',icon:'⚔️',hp:120,dmg:17,range:125,melee:true}:UNIT_TYPES[type];
   const spr=scene.add.sprite(x,y,isPlayer?'player':type).setDepth(y);
@@ -124,7 +209,8 @@ function makeUnit(type,x,y,isPlayer){
 }
 function woundFactor(u,part){const v=u.parts[part];return v>66?1:v>33?0.7:0.4;}
 function unitDamage(u){
-  let d=u.dmg*woundFactor(u,'tangan');
+  let d=(u.dmg+(u.isPlayer?G.mods.playerDmg:0))*woundFactor(u,'tangan');
+  if(!u.isPlayer)d*=G.mods.allyDmg;
   if(!u.melee && u.parts.tangan<=33) d=0; // archer tangan kritis tak bisa menembak
   return Math.round(d*rnd(.85,1.2));
 }
@@ -135,6 +221,8 @@ function hurtUnit(u,dmg,src){
   const part=parts[irnd(0,3)];
   u.parts[part]=clamp(u.parts[part]-Math.round(dmg*rnd(.7,1.2)),0,100);
   floatText(u.x,u.y-30,'-'+dmg+' '+part,'#ff8a7a');
+  hitFlash(u.sprite,0xff5a4a);burst(u.x,u.y-18,0xd43a3a,7,46);sfx('hurt');
+  if(u.isPlayer)shake(.005,170);
   if(scene)scene.tweens.add({targets:u.sprite,x:u.x+rnd(-6,6),duration:60,yoyo:true,repeat:1});
   if(u.hp<=0){
     if(u.isPlayer){endGame(false,'Kamu gugur membela Lingkaran Cahaya pada malam ke-'+G.night+'. Kabut menelan desa perlahan…');}
@@ -144,11 +232,14 @@ function hurtUnit(u,dmg,src){
 }
 function hurtEnemy(e,dmg){
   e.hp-=dmg; floatText(e.x,e.y-34,'-'+dmg,'#ffe28a');
-  if(scene)scene.tweens.add({targets:e.sprite,alpha:.35,duration:70,yoyo:true});
+  hitFlash(e.sprite,0xffffff);burst(e.x,e.y-20,e.boss?0xff4a6a:0x9adfff,e.boss?16:8,e.boss?86:54);sfx('hit');
+  if(e.boss)shake(.004,150);
   if(e.hp<=0){
     const g=e.boss?irnd(30,45):irnd(3,8);
     G.gold+=g; floatText(e.x,e.y-58,'+'+g+'🪙','#ffd95e');
     log((e.boss?'👑 Boss tumbang! ':'🌫️ Makhluk kabut lenyap. ')+'+'+g+' gold');
+    burst(e.x,e.y-24,0xbcc8e8,e.boss?34:16,e.boss?120:76);sfx('death');
+    if(e.boss)shake(.009,320);
     e.sprite.destroy();e.label.destroy();
     G.enemies=G.enemies.filter(x=>x!==e);
     if(G.phase==='night'&&G.enemies.length===0&&!G.over) dawn();
@@ -289,12 +380,16 @@ function drawBars(){
   G.enemies.forEach(e=>bar(e.x,e.y-(e.boss?86:44),e.boss?90:44,e.hp/e.maxHp,0xd43a3a));
   G.buildings.forEach(b=>{if(b.hp<b.maxHp)bar(b.x,b.y+34,52,b.hp/b.maxHp,0xd4a017);});
   G.nodes.forEach(n=>{if(n.charges<n.maxCharges)bar(n.x,n.y+30,40,n.charges/n.maxCharges,0x9adfff);});
+  if(G.selectedAlly&&G.selectedAlly.hp>0){
+    barGfx.lineStyle(3,0x9adfff,.95);
+    barGfx.strokeEllipse(G.selectedAlly.x,G.selectedAlly.y+24,54,18);
+  }
 }
 function drawOverlay(t){
   overlayGfx.clear();fogGfx.clear();
   if(G.phase==='night'){
     overlayGfx.fillStyle(0x0a1028,.52);overlayGfx.fillRect(0,0,W,H);
-    const fogA=clamp(.16+G.greed*.055,0,.68);
+    const fogA=clamp(.16+effectiveGreed()*.055,0,.68);
     for(let i=0;i<16;i++){
       const fx=((i*173+t*.018*(1+i%3))%(W+320))-160;
       const fy=(i*97)%H+Math.sin(t/900+i)*22;
@@ -337,7 +432,7 @@ function nearestNode(){
 function gather(){
   if(G.phase!=='day'||gatherCd>0)return;
   const n=nearestNode();if(!n)return;
-  gatherCd=.45;n.charges--;
+  gatherCd=.45;n.charges--;sfx(n.kind==='ruin'?'gold':'gather');burst(n.x,n.y-18,0xffd95e,6,42);
   scene.tweens.add({targets:n.sprite,scaleX:1.12,scaleY:.9,duration:90,yoyo:true});
   if(n.kind==='tree'){const v=irnd(3,5);G.wood+=v;floatText(n.x,n.y-40,'+'+v+'🪵');}
   if(n.kind==='rock'){const v=irnd(2,4);G.stone+=v;floatText(n.x,n.y-40,'+'+v+'🪨','#cfd8e8');}
@@ -363,8 +458,8 @@ function addAlly(type){
 }
 function spinFate(forced){
   if(G.phase!=='day'||G.spinning)return null;
-  if(G.gold<12){log('🪙 Gold kurang untuk Undian Takdir (butuh 12). Ambil harta di reruntuhan 🏺');return null;}
-  G.gold-=12;G.spinning=true;refreshHUD();
+  if(G.gold<G.mods.spinCost){log('🪙 Gold kurang untuk Undian Takdir (butuh '+G.mods.spinCost+'). Ambil harta di reruntuhan 🏺');return null;}
+  G.gold-=G.mods.spinCost;sfx('spin');G.spinning=true;refreshHUD();
   const icons=['🏹','🦌','🛡️','🌿','🔨','🧑'];
   const slots=[...document.querySelectorAll('.slot')];
   $('spinModal').style.display='flex';
@@ -404,7 +499,9 @@ function tryBuild(x,y){
   G.wood-=def.wood;G.stone-=def.stone;
   const spr=scene.add.sprite(x,y,kind).setDepth(y);
   const label=scene.add.text(x,y-56,def.icon,{fontSize:'17px'}).setOrigin(.5).setDepth(9000);
-  G.buildings.push({kind,x,y,sprite:spr,label,hp:def.hp,maxHp:def.hp,dmg:def.dmg||0,range:def.range||0});
+  const bhp=def.hp+(kind==='wall'?G.mods.wallHp:0);
+  G.buildings.push({kind,x,y,sprite:spr,label,hp:bhp,maxHp:bhp,dmg:def.dmg||0,range:def.range||0});
+  sfx('build');burst(x,y-20,0xd4a017,10,52);shake(.002,90);
   floatText(x,y-40,def.icon+' '+def.name+' berdiri!');
   log(def.icon+' '+def.name+' dibangun.');
   if(G.wood<def.wood||G.stone<def.stone)G.buildMode=null;
@@ -415,7 +512,7 @@ function repairAll(){
   if(G.wood<3){log('Butuh 3🪵 untuk perbaikan.');return;}
   G.wood-=3;G.circleHp=clamp(G.circleHp+35,0,G.circleMax);
   G.buildings.forEach(b=>b.hp=clamp(b.hp+45,0,b.maxHp));
-  log('🔨 Lingkaran Cahaya & bangunan diperbaiki.');refreshHUD();
+  sfx('build');log('🔨 Lingkaran Cahaya & bangunan diperbaiki.');refreshHUD();
 }
 function eatHeal(inCombat){
   if(G.food<2){log('🍞 Makanan kurang (butuh 2). Petik semak beri 🫐');return false;}
@@ -433,7 +530,7 @@ function spawnEnemy(kind){
   let x,y;
   if(side===0){x=rnd(60,W-60);y=36;}else if(side===1){x=rnd(60,W-60);y=H-36;}
   else if(side===2){x=36;y=rnd(60,H-60);}else{x=W-36;y=rnd(60,H-60);}
-  const scale=1+(G.night-1)*.16+G.greed*.07;
+  const scale=1+(G.night-1)*.16+effectiveGreed()*.07;
   const base={shade:{hp:34,dmg:8,speed:118,range:52,icon:'👻'},
     brute:{hp:85,dmg:15,speed:82,range:58,icon:'👹'},
     spitter:{hp:42,dmg:10,speed:96,range:190,icon:'🦎'},
@@ -442,14 +539,14 @@ function spawnEnemy(kind){
   const spr=scene.add.sprite(x,y,kind).setDepth(y);
   const label=scene.add.text(x,y-(kind==='boss'||kind==='source'?92:48),base.icon,{fontSize:'18px'}).setOrigin(.5).setDepth(9000);
   const e={kind,x,y,sprite:spr,label,hp:Math.round(base.hp*scale),maxHp:Math.round(base.hp*scale),
-    dmg:Math.round(base.dmg*(1+(G.night-1)*.1+G.greed*.04)),speed:base.speed,range:base.range,
+    dmg:Math.round(base.dmg*(1+(G.night-1)*.1+effectiveGreed()*.04)),speed:base.speed,range:base.range,
     boss:kind==='boss'||kind==='source'};
   G.enemies.push(e);return e;
 }
 function startNight(){
-  if(G.phase!=='day'||G.over)return;
-  G.phase='night';G.buildMode=null;G.round=1;
-  const count=4+G.night*2+G.greed*2;
+  if(G.phase!=='day'||G.over||G.pendingUpgrade)return;
+  G.phase='night';G.selectedAlly=null;sfx('night');shake(.003,220);G.buildMode=null;G.round=1;
+  const count=4+G.night*2+effectiveGreed()*2;
   for(let i=0;i<count;i++){
     const r=Math.random();
     spawnEnemy(G.night>=4&&r<.18?'brute':G.night>=2&&r<.38?'spitter':'shade');
@@ -463,7 +560,7 @@ function startNight(){
 }
 function newPlayerTurn(){
   G.ap=2;
-  G.moveBudget=Math.round(250*woundFactor(player,'kaki'));
+  G.moveBudget=Math.round((250+G.mods.moveBonus)*woundFactor(player,'kaki'));
   log('⚔️ Giliranmu — gerak & 2 aksi (Serang/Obati), lalu Akhiri Giliran.');
   refreshHUD();
 }
@@ -502,7 +599,7 @@ function alliesAct(){
     let best=null,bd=1e9;
     G.enemies.forEach(e=>{const d=dist(u,e);if(d<bd){bd=d;best=e;}});
     if(!best)return;
-    if(bd>u.range){
+    if(bd>u.range&&u.holdRound!==G.round){
       const step=u.melee?150:70;
       const dx=(best.x-u.x)/bd,dy=(best.y-u.y)/bd;
       u.x+=dx*Math.min(step,bd-u.range*.8);u.y+=dy*Math.min(step,bd-u.range*.8);
@@ -512,15 +609,16 @@ function alliesAct(){
       const d=unitDamage(u);
       if(d<=0){floatText(u.x,u.y-44,'tangan luka!','#ff8a7a');return;}
       if(u.parts.kepala<=33&&Math.random()<.35){floatText(best.x,best.y-50,'MISS','#aaa');return;}
-      slashFx(u,best,u.melee?'#ffe28a':'#9adfff');
+      if(!u.melee)sfx('shoot');slashFx(u,best,u.melee?'#ffe28a':'#9adfff');
       hurtEnemy(best,d);
     }
   });
   // menara menembak
   G.buildings.filter(b=>b.kind==='tower'&&b.hp>0).forEach(t=>{
-    let best=null,bd=1e9;
-    G.enemies.forEach(e=>{const d=dist(t,e);if(d<bd){bd=d;best=e;}});
-    if(best&&bd<=t.range){slashFx(t,best,'#ffb03a');hurtEnemy(best,Math.round(t.dmg*rnd(.85,1.15)));}
+    // prioritas "first": musuh paling dekat Lingkaran (paling mau bocor), bukan paling dekat menara
+    let best=null,bestScore=1e9;
+    G.enemies.forEach(e=>{if(dist(t,e)<=t.range){const score=Math.hypot(e.x-CX,e.y-CY);if(score<bestScore){bestScore=score;best=e;}}});
+    if(best){sfx('shoot');slashFx(t,best,'#ffb03a');hurtEnemy(best,Math.round(t.dmg*G.mods.towerDmg*rnd(.85,1.15)));}
   });
 }
 function enemiesAct(){
@@ -536,7 +634,7 @@ function enemiesAct(){
     if(nearUnit&&nd<=e.range+(e.boss?30:0)){
       slashFx(e,nearUnit,'#b08ae8');hurtUnit(nearUnit,Math.round(e.dmg*rnd(.85,1.15)));
     }else if(dc<=96){
-      G.circleHp-=e.dmg;floatText(CX,CY-84,'🕯️ Lingkaran -'+e.dmg,'#ff8a7a');
+      G.circleHp-=e.dmg;floatText(CX,CY-84,'🕯️ Lingkaran -'+e.dmg,'#ff8a7a');burst(CX,CY-30,0xffd95e,12,70);shake(.006,200);sfx('hurt');
       if(G.circleHp<=0){G.circleHp=0;endGame(false,'Lingkaran Cahaya padam pada malam ke-'+G.night+'. Desa ditelan kabut…');}
     }else if(nearWall&&wd<=64&&dc>150){
       nearWall.hp-=e.dmg;floatText(nearWall.x,nearWall.y-50,'-'+e.dmg,'#ff8a7a');
@@ -563,25 +661,97 @@ function dawn(){
   const bonus=10+G.night*3;G.gold+=bonus;
   const eat=Math.min(G.food,G.allies.length+1);G.food-=eat;
   const workshop=G.buildings.some(b=>b.kind==='workshop'&&b.hp>0);
-  const healAmt=workshop?26:14;
+  const healAmt=(workshop?26:14)+G.mods.healBonus;
   [player,...G.allies].forEach(u=>{
     u.hp=clamp(u.hp+healAmt,0,u.maxHp);
     Object.keys(u.parts).forEach(p=>u.parts[p]=clamp(u.parts[p]+healAmt,0,100));
     u.x=u.home.x;u.y=u.home.y;syncSprite(u);
   });
   log('☀️ Fajar! Malam ke-'+G.night+' selamat. Bonus +'+bonus+'🪙, makan -'+eat+'🍞'+(workshop?', bengkel mempercepat pemulihan luka.':'.'));
-  G.night++;G.greed=0;G.buildMode=null;
-  spawnNodes();refreshHUD();
+  G.night++;G.greed=0;G.buildMode=null;G.selectedAlly=null;
+  spawnNodes();sfx('dawn');
+  offerUpgrades();
+  refreshHUD();
 }
 function endGame(win,text){
   if(G.over)return;G.over=true;G.phase='over';
   $('endTitle').textContent=win?'🔔 KABUT TERUSIR!':'🌫️ DESA DITELAN KABUT';
   $('endText').innerHTML=text+'<br><br>Statistik: bertahan sampai malam ke-'+G.night+', warga tersisa '+G.allies.length+', total harta diambil '+G.totalGreed+' kali.';
-  $('endModal').style.display='flex';refreshHUD();
+  $('endModal').style.display='flex';if(win)sfx('bell');else sfx('night');refreshHUD();
 }
 function syncSprite(u){
   u.sprite.setPosition(u.x,u.y).setDepth(u.y);
   u.label.setPosition(u.x,u.y-(u.boss?92:44));
+}
+
+// ---------- Upgrade tiap fajar (roguelike choice) ----------
+const UPGRADES=[
+ {id:'tower',icon:'🗼',name:'Panah Api Menara',desc:'Damage semua menara +30%.',apply(){G.mods.towerDmg*=1.3;}},
+ {id:'wall',icon:'🧱',name:'Dinding Berlapis',desc:'Dinding +60 HP maks & semua bangunan pulih 60.',apply(){G.mods.wallHp+=60;G.buildings.forEach(b=>{if(b.kind==='wall')b.maxHp+=60;b.hp=clamp(b.hp+60,0,b.maxHp);});}},
+ {id:'circle',icon:'🕯️',name:'Api Lingkaran Besar',desc:'Lingkaran Cahaya +60 HP maks dan pulih 60.',apply(){G.circleMax+=60;G.circleHp=clamp(G.circleHp+60,0,G.circleMax);}},
+ {id:'sword',icon:'⚔️',name:'Pedang Penjaga',desc:'Damage pedangmu +4 permanen.',apply(){G.mods.playerDmg+=4;}},
+ {id:'militia',icon:'👥',name:'Latihan Milisi',desc:'Damage semua warga +18%.',apply(){G.mods.allyDmg*=1.18;}},
+ {id:'ward',icon:'🧿',name:'Jimat Penolak Kabut',desc:'1 tingkat Serakah tidak dihitung tiap malam.',apply(){G.mods.greedWard+=1;}},
+ {id:'herbs',icon:'🌿',name:'Ramuan Fajar',desc:'Pemulihan luka tiap fajar +12; semua langsung pulih 25.',apply(){G.mods.healBonus+=12;[player,...G.allies].forEach(u=>{u.hp=clamp(u.hp+25,0,u.maxHp);Object.keys(u.parts).forEach(k=>u.parts[k]=clamp(u.parts[k]+25,0,100));});}},
+ {id:'boots',icon:'🥾',name:'Sepatu Rawa',desc:'Budget gerak malam +70.',apply(){G.mods.moveBonus+=70;}},
+ {id:'fate',icon:'🎰',name:'Takdir Murah',desc:'Undian Takdir 4 gold lebih murah (min 4).',apply(){G.mods.spinCost=Math.max(4,G.mods.spinCost-4);}},
+ {id:'feast',icon:'🍞',name:'Panen Melimpah',desc:'+18 makanan dan +18 gold sekarang.',apply(){G.food+=18;G.gold+=18;}},
+ {id:'veteran',icon:'❤️',name:'Badan Veteran',desc:'HP maks kamu & warga +20, pulih 20.',apply(){[player,...G.allies].forEach(u=>{u.maxHp+=20;u.hp=clamp(u.hp+20,0,u.maxHp);});}},
+ {id:'stock',icon:'🪵',name:'Tumpukan Bahan',desc:'+25 kayu dan +15 batu sekarang.',apply(){G.wood+=25;G.stone+=15;}},
+];
+function offerUpgrades(forcedIds){
+  let pool=UPGRADES.slice();
+  // acak Fisher-Yates
+  for(let i=pool.length-1;i>0;i--){const j=irnd(0,i);[pool[i],pool[j]]=[pool[j],pool[i]];}
+  G.pendingUpgrade=forcedIds?forcedIds.map(id=>UPGRADES.find(u=>u.id===id)).filter(Boolean):pool.slice(0,3);
+  const box=$('upgradeChoices');
+  box.innerHTML='';
+  G.pendingUpgrade.forEach((u,i)=>{
+    const b=document.createElement('button');
+    b.className='upgradeCard';
+    b.innerHTML='<span class="uicon">'+u.icon+'</span>'+u.name+'<br><small>'+u.desc+'</small>';
+    b.onclick=()=>chooseUpgrade(i);
+    box.appendChild(b);
+  });
+  $('upgradeModal').style.display='flex';
+}
+function chooseUpgrade(i){
+  if(!G.pendingUpgrade||!G.pendingUpgrade[i])return false;
+  const u=G.pendingUpgrade[i];
+  u.apply();G.upgrades.push(u.id);G.pendingUpgrade=null;
+  $('upgradeModal').style.display='none';
+  sfx('upgrade');burst(CX,CY-60,0xffd95e,24,90);
+  floatText(CX,CY-120,u.icon+' '+u.name,'#ffd95e');
+  log('🌅 Upgrade dipilih: '+u.icon+' '+u.name+' — '+u.desc);
+  refreshHUD();return true;
+}
+
+// ---------- Perintah posisi warga (malam) ----------
+function selectAlly(u){
+  G.selectedAlly=u||null;
+  if(u){sfx('command');log('👥 '+u.icon+' '+u.name+' dipilih — ketuk tanah untuk memerintah posisinya (sekali per ronde).');}
+  refreshHUD();
+}
+function cycleAlly(){
+  if(G.phase!=='night'||G.allies.length===0)return;
+  const i=G.selectedAlly?G.allies.indexOf(G.selectedAlly):-1;
+  selectAlly(G.allies[(i+1)%G.allies.length]);
+}
+function commandAllyTo(u,x,y){
+  if(G.phase!=='night'||!u||u.hp<=0)return false;
+  if(u.commandedRound===G.round){log('👥 '+u.name+' sudah diperintah ronde ini.');return false;}
+  const maxStep=185,d=Math.hypot(x-u.x,y-u.y);
+  const step=Math.min(maxStep,d);
+  if(d>1){u.x+=(x-u.x)/d*step;u.y+=(y-u.y)/d*step;}
+  u.x=clamp(u.x,34,W-34);u.y=clamp(u.y,44,H-30);
+  // jangan berdiri tepat di Lingkaran
+  const dc=Math.hypot(u.x-CX,u.y-CY);
+  if(dc<78){const a=Math.atan2(u.y-CY,u.x-CX);u.x=CX+Math.cos(a)*82;u.y=CY+Math.sin(a)*82;}
+  u.commandedRound=G.round;u.holdRound=G.round;
+  syncSprite(u);sfx('command');burst(u.x,u.y-10,0x9adfff,8,44);
+  floatText(u.x,u.y-52,'📍 Posisi baru','#9adfff');
+  log('📍 '+u.icon+' '+u.name+' pindah posisi dan menahan titik itu ronde ini.');
+  refreshHUD();return true;
 }
 
 // ---------- HUD & tombol ----------
@@ -595,7 +765,9 @@ function refreshHUD(){
     '<span class="pill">🍞 '+G.food+'</span><span class="pill">🪙 '+G.gold+'</span>'+
     '<span class="pill" id="greedPill">🌫️ Serakah '+G.greed+' <small>'+(G.greed===0?'(kabut tipis)':G.greed<3?'(kabut menebal)':'(KABUT PEKAT!)')+'</small></span>'+
     '<span class="pill">🕯️ '+Math.max(0,Math.round(G.circleHp))+'/'+G.circleMax+'</span>'+
-    '<span class="pill">👥 '+G.allies.length+'</span>';
+    '<span class="pill">👥 '+G.allies.length+'</span>'+
+    (G.upgrades.length?'<span class="pill" title="'+G.upgrades.join(', ')+'">🌅 Upgrade ×'+G.upgrades.length+'</span>':'')+
+    (G.phase==='day'?'<span class="pill">🔮 Malam berikut ±'+(4+G.night*2+effectiveGreed()*2)+(G.night===10?' +🌑':G.night%3===0?' +👑':'')+'</span>':'');
   if(player){
     const w=$('wounds');
     w.innerHTML='<b>⚔️ Tubuhmu</b> ❤️'+Math.round(player.hp)+'/'+player.maxHp+'<br>'+
@@ -604,7 +776,7 @@ function refreshHUD(){
   }
   const B=$('buttons');let html='';
   if(G.phase==='day'){
-    html+='<button data-act="spin">🎰 Undian Takdir 12🪙</button>';
+    html+='<button data-act="spin">🎰 Undian Takdir '+G.mods.spinCost+'🪙</button>';
     Object.keys(BUILDINGS).forEach(k=>{
       const d=BUILDINGS[k];
       html+='<button data-act="build:'+k+'" class="'+(G.buildMode===k?'sel':'')+'">'+d.icon+' '+d.name+' '+d.wood+'🪵'+(d.stone?' '+d.stone+'🪨':'')+'</button>';
@@ -615,6 +787,7 @@ function refreshHUD(){
   }else if(G.phase==='night'){
     html+='<button data-act="attack" class="big">⚔️ Serang (AP '+G.ap+')</button>';
     html+='<button data-act="eatCombat">🌿 Obati Diri (AP '+G.ap+')</button>';
+    html+='<button data-act="command" class="'+(G.selectedAlly?'sel':'')+'">👥 Perintah: '+(G.selectedAlly?G.selectedAlly.icon+' '+G.selectedAlly.name:'pilih warga')+'</button>';
     html+='<button data-act="endturn">⏭️ Akhiri Giliran</button>';
   }
   B.innerHTML=html;
@@ -628,6 +801,7 @@ function refreshHUD(){
     else if(a==='night')startNight();
     else if(a==='attack')playerAttack();
     else if(a==='eatCombat')eatHeal(true);
+    else if(a==='command')cycleAlly();
     else if(a==='endturn')endTurn();
   });
   updateActionBtn();
@@ -683,12 +857,19 @@ class MainScene extends Phaser.Scene{
     fogGfx=this.add.graphics().setDepth(8100);
     barGfx=this.add.graphics().setDepth(9200);
     fxGfx=this.add.graphics().setDepth(9300);
-    keys=this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E');
+    keys=this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,Q');
+    this.input.keyboard.on('keydown-Q',()=>cycleAlly());
     this.input.keyboard.on('keydown-SPACE',()=>$('actionBtn').click());
     this.input.keyboard.on('keydown-E',()=>$('actionBtn').click());
     this.input.on('pointerdown',p=>{
-      if(!G.started||G.over)return;
+      ensureAudio();
+      if(!G.started||G.over||G.pendingUpgrade)return;
       if(G.phase==='day'&&G.buildMode){tryBuild(p.worldX,p.worldY);return;}
+      if(G.phase==='night'){
+        const tapped=G.allies.find(a=>Math.hypot(a.x-p.worldX,a.y-p.worldY)<46);
+        if(tapped){selectAlly(tapped);return;}
+        if(G.selectedAlly){commandAllyTo(G.selectedAlly,p.worldX,p.worldY);return;}
+      }
       moveTarget={x:p.worldX,y:p.worldY};
     });
     log('☀️ Hari pertama. Kumpulkan bahan, putar Undian Takdir, bangun pertahanan sebelum malam.');
@@ -710,7 +891,7 @@ class MainScene extends Phaser.Scene{
     drawCircle(time);drawOverlay(time);drawBars();
     sunMoon.setText(G.phase==='night'?'🌙':'☀️');
     if(!G.started||G.over)return;
-    if(G.phase==='day'){
+    if(G.phase==='day'&&!G.pendingUpgrade){
       G.dayTime-=dt;
       if(G.dayTime<=0){log('🌇 Senja tiba — kabut datang!');startNight();}
       else if(Math.ceil(G.dayTime)!==this._lastSec){this._lastSec=Math.ceil(G.dayTime);refreshHUD();}
@@ -752,8 +933,18 @@ new Phaser.Game({
   scene:MainScene,fps:{target:60},
 });
 $('startBtn').onclick=()=>{
+  ensureAudio();sfx('dawn');
   $('introModal').style.display='none';
   G.started=true;G.phase='day';refreshHUD();
+};
+
+$('soundBtn').onclick=()=>{
+  G.soundOn=!G.soundOn;$('soundBtn').textContent=G.soundOn?'🔊':'🔇';
+  if(G.soundOn){ensureAudio();sfx('gold');}
+};
+$('shakeBtn').onclick=()=>{
+  G.shakeOn=!G.shakeOn;$('shakeBtn').textContent=G.shakeOn?'📳':'🚫';
+  log(G.shakeOn?'📳 Guncangan layar aktif.':'🚫 Guncangan layar mati.');
 };
 
 // ---------- Tes headless (?test=1) ----------
@@ -787,14 +978,29 @@ function runTests(){
     }
     ok('night1 selesai ke fajar',G.phase==='day'&&G.night===2);
     ok('greed reset fajar',G.greed===0);
+    ok('upgrade ditawarkan saat fajar',!!G.pendingUpgrade&&G.pendingUpgrade.length===3);
+    const towerDmg0=G.mods.towerDmg;
+    // paksa pilihan menara untuk verifikasi efek
+    offerUpgrades(['tower','sword','ward']);
+    ok('pilih upgrade menara',chooseUpgrade(0)===true&&G.mods.towerDmg>towerDmg0&&!G.pendingUpgrade);
     // luka tangan archer kritis -> damage 0
     const arch=G.allies.find(a=>a.type==='archer');
     if(arch){arch.parts.tangan=10;ok('archer tangan kritis tak menembak',unitDamage(arch)===0);arch.parts.tangan=100;}
+    // perintah posisi warga malam
+    startNight();
+    const cmdAlly=G.allies[0];
+    const cx0=cmdAlly.x,cy0=cmdAlly.y;
+    selectAlly(cmdAlly);
+    ok('perintah warga pindah',commandAllyTo(cmdAlly,cx0+120,cy0)===true&&Math.abs(cmdAlly.x-cx0)>50);
+    ok('perintah kedua ronde sama ditolak',commandAllyTo(cmdAlly,cx0,cy0)===false);
+    G.enemies.slice().forEach(e=>hurtEnemy(e,99999));
+    if(G.pendingUpgrade)chooseUpgrade(0);
     // boss malam 3
     G.night=3;startNight();
     ok('boss malam3',G.enemies.some(e=>e.kind==='boss'));
     G.enemies.slice().forEach(e=>hurtEnemy(e,99999));
     ok('dawn setelah boss mati',G.phase==='day'&&G.night===4);
+    if(G.pendingUpgrade)chooseUpgrade(0);
     // sumber kabut malam 10 -> menang
     G.night=10;startNight();
     ok('sumber kabut malam10',G.enemies.some(e=>e.kind==='source'));

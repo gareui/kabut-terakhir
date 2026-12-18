@@ -14,6 +14,11 @@ bagian tubuh (Stoneshard / Age of Harvest), dan keserakahan harta yang menebalka
   lalu mengetuk lokasi di area desa.
 - **Malam:** turn-based. Kamu punya budget gerak + 2 AP (Serang/Obati), lalu warga & menara
   bertindak, lalu musuh bergerak menyerang warga/dinding/Lingkaran Cahaya.
+  **Perintah posisi warga:** ketuk warga (atau tombol 👥 Perintah / tombol Q) lalu ketuk tanah —
+  warga pindah dan menahan titik itu, sekali per ronde. Menara memprioritaskan musuh yang
+  paling dekat Lingkaran Cahaya (paling mau bocor).
+- **🌅 Berkah Fajar:** setiap selamat semalam, pilih 1 dari 3 upgrade acak (damage menara,
+  dinding berlapis, jimat penolak kabut, takdir murah, dll.) yang berlaku permanen selama run.
 - **Luka per bagian tubuh:** kepala (sering miss), tangan (damage turun; archer tangan kritis
   tidak bisa menembak), kaki (gerak malam pendek), dada. Sembuh perlahan tiap fajar,
   lebih cepat dengan bengkel/tabib/makanan.
@@ -22,8 +27,11 @@ bagian tubuh (Stoneshard / Age of Harvest), dan keserakahan harta yang menebalka
 
 ## Teknologi
 Phaser 4.3.0 (dibundel lokal `phaser.min.js`), sprite pixel prosedural, Y-sort 2.5D,
-touchscreen landscape + keyboard. Tes headless: buka `index.html?test=1`.
+touchscreen landscape + keyboard. Game feel: hit flash, partikel, screen shake, dan suara
+sintesis WebAudio (toggle 🔊/📳 di kiri atas). Tes headless: buka `index.html?test=1`
+(15/15 lulus di v2).
 
-## Batas jujur v1
-Satu arena desa, sprite prosedural sederhana, belum ada suara/save, warga bertindak otomatis
-saat malam (yang kamu kendalikan langsung hanya Penjaga), belum ada upgrade/item antar-hari.
+## Batas jujur v2
+Satu arena desa, sprite prosedural sederhana, belum ada save. Warga masih menyerang otomatis
+(posisi bisa diperintah manual), suara sintesis sederhana bukan rekaman, upgrade hanya
+berlaku selama satu run (belum ada meta-progression antar-run).
